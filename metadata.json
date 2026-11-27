@@ -1,0 +1,8 @@
+{
+  "name": "حركة ستوديو — صانع فيديوهات الموشن جرافيك",
+  "description": "استوديو متكامل لصناعة وتصدير فيديوهات الموشن جرافيك بالذكاء الاصطناعي حسب البرومت مع رفع الشعار وصورة الموقع وتخصيص الألوان والمدة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
