@@ -57,6 +57,72 @@ export const COLOR_PALETTES: VideoColors[] = [
   },
 ];
 
+export const SCENE_COLOR_THEMES: VideoColors[] = [
+  {
+    id: 'theme-coral-night',
+    name: 'ليلي مرجاني',
+    background: '#0B0D14',
+    surface: '#161A29',
+    primary: '#FF5A36',
+    accent: '#FFB547',
+    text: '#F8FAFC',
+  },
+  {
+    id: 'theme-electric-blue',
+    name: 'أزرق كهربائي',
+    background: '#071126',
+    surface: '#0F2147',
+    primary: '#38BDF8',
+    accent: '#818CF8',
+    text: '#F0F9FF',
+  },
+  {
+    id: 'theme-emerald-luxe',
+    name: 'زمردي مشرق',
+    background: '#051A14',
+    surface: '#0B3025',
+    primary: '#10B981',
+    accent: '#FDE047',
+    text: '#ECFDF5',
+  },
+  {
+    id: 'theme-editorial-light',
+    name: 'تحريري مضيء',
+    background: '#F5F3EE',
+    surface: '#FFFFFF',
+    primary: '#E11D48',
+    accent: '#2563EB',
+    text: '#0F172A',
+  },
+  {
+    id: 'theme-violet-neon',
+    name: 'بنفسجي حديث',
+    background: '#140A24',
+    surface: '#23133D',
+    primary: '#C084FC',
+    accent: '#2DD4BF',
+    text: '#FAF5FF',
+  },
+  {
+    id: 'theme-amber-charcoal',
+    name: 'ذهبي فحمي',
+    background: '#12100C',
+    surface: '#221D14',
+    primary: '#F59E0B',
+    accent: '#FB7185',
+    text: '#FFFBEB',
+  },
+];
+
+export const DESIGN_VARIANT_NAMES: string[] = [
+  'مدار استوديو',
+  'انقسام قطري',
+  'لوح تحريري',
+  'أفق رقمي',
+  'هندسي باوهاوس',
+  'موجة ضوئية',
+];
+
 export const TRANSITION_OPTIONS: Array<{ id: TransitionType; label: string; desc: string }> = [
   { id: 'mixed', label: 'متنوع ذكي', desc: 'تنويع تلقائي بين الحركات' },
   { id: 'slide', label: 'انزلاق', desc: 'انتقال أفقي انسيابي' },

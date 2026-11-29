@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -6,33 +6,45 @@ import {
   Download,
   Film,
   Globe,
+  ImagePlus,
   Layers,
   Loader2,
   Palette,
+  Pencil,
+  Plus,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { AssetUploader } from './components/AssetUploader';
 import { MotionPlayer } from './components/MotionPlayer';
 import { MultiImageUploader } from './components/MultiImageUploader';
-import { SceneEditor } from './components/SceneEditor';
+import { createBlankDesignScene, SceneEditor } from './components/SceneEditor';
+import { VideoUploader } from './components/VideoUploader';
 import {
   COLOR_PALETTES,
   DEFAULT_PREVIEW_STORYBOARD,
+  DESIGN_VARIANT_NAMES,
   PROJECT_TEMPLATES,
+  SCENE_COLOR_THEMES,
   TRANSITION_OPTIONS,
 } from './constants/presets';
 import { exportMotionVideo } from './engine/videoExporter';
 import type {
   AspectRatio,
   ExportQuality,
+  MotionScene,
   ProjectTemplate,
+  SceneType,
   StoryboardPlan,
   TransitionType,
+  UploadedVideoAsset,
   VideoColors,
   VideoLanguage,
+  VideoRole,
 } from './types/motion';
-import { createAiThumbnail } from './utils/imageUtils';
+import { compressImageFile, createAiThumbnail } from './utils/imageUtils';
 
 type StudioTab = 'workspace' | 'editor' | 'templates';
 
@@ -51,9 +63,18 @@ export default function App() {
   const [prompt, setPrompt] = useState<string>(PROJECT_TEMPLATES[0].prompt);
   const [logoDataUrl, setLogoDataUrl] = useState<string | null>(null);
   const [screenshotDataUrls, setScreenshotDataUrls] = useState<string[]>([]);
+  const [uploadedVideos, setUploadedVideos] = useState<UploadedVideoAsset[]>([]);
+  const [defaultVideoRole, setDefaultVideoRole] = useState<VideoRole>('main');
   const [language, setLanguage] = useState<VideoLanguage>('auto');
 
+  const videoObjectUrls = useMemo(
+    () => uploadedVideos.map((v) => v.objectUrl),
+    [uploadedVideos]
+  );
+
   const [colors, setColors] = useState<VideoColors>(COLOR_PALETTES[0]);
+  const [multiColorMode, setMultiColorMode] = useState<boolean>(false);
+  const [colorShuffleTick, setColorShuffleTick] = useState<number>(0);
   const [durationSeconds, setDurationSeconds] = useState<number>(20);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('16:9');
   const [transition, setTransition] = useState<TransitionType>('mixed');
@@ -78,6 +99,7 @@ export default function App() {
   const logoImgRef = useRef<HTMLImageElement | null>(null);
   const screenImgsRef = useRef<HTMLImageElement[]>([]);
   const exportAbortRef = useRef<AbortController | null>(null);
+  const quickAddPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!logoDataUrl) {
@@ -127,14 +149,34 @@ export default function App() {
     };
   }, [lastExportFile]);
 
+  const decodeImage = (src: string): Promise<HTMLImageElement | null> =>
+    new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+
   const handleGenerate = async () => {
     if (!prompt.trim()) {
-      setErrorMessage('الرجاء كتابة وصف أو برومت للفيديو أولاً.');
+      if (screenshotDataUrls.length > 0) {
+        handleAssembleImagesVideo(screenshotDataUrls);
+        return;
+      }
+      if (uploadedVideos.length > 0) {
+        const mainIdx = uploadedVideos.findIndex((v) => v.role === 'main');
+        buildMainVideoPlan(uploadedVideos, mainIdx !== -1 ? mainIdx : 0);
+        return;
+      }
+      setErrorMessage('الرجاء كتابة وصف للفيديو أو رفع صور لتجميعها في فيديو موشن جرافيك.');
       return;
     }
 
     setErrorMessage(null);
     setIsGenerating(true);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 50000);
 
     try {
       // Compress thumbnails for ultra-fast Gemini API upload while keeping HD images for Canvas
@@ -146,6 +188,7 @@ export default function App() {
       const sbRes = await fetch('/api/generate-storyboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           prompt,
           language,
@@ -155,21 +198,50 @@ export default function App() {
           colors,
           logoDataUrl: aiLogo,
           screenshotDataUrls: aiScreenshots,
+          externalVideos: uploadedVideos.map((v) => ({
+            name: v.name,
+            duration: v.duration,
+            role: v.role,
+            thumbnailDataUrl: v.thumbnailDataUrl || undefined,
+          })),
         }),
       });
 
-      const sbData = await sbRes.json();
-      if (!sbRes.ok) {
+      const rawText = await sbRes.text();
+      let sbData: Partial<StoryboardPlan> & { error?: string } = {};
+      try {
+        sbData = JSON.parse(rawText);
+      } catch {
+        throw new Error(
+          sbRes.ok
+            ? 'تعذر قراءة استجابة الخادم. يرجى المحاولة مرة أخرى.'
+            : `تعذر الاتصال بالخادم (${sbRes.status}). يرجى المحاولة مرة أخرى.`
+        );
+      }
+
+      if (!sbRes.ok || !Array.isArray(sbData.scenes) || sbData.scenes.length === 0) {
         throw new Error(sbData.error || 'تعذر إنشاء مشاهد الفيديو.');
       }
 
       const generatedPlan = sbData as StoryboardPlan;
-      setPlan(generatedPlan);
+      setPlan(
+        multiColorMode
+          ? {
+              ...generatedPlan,
+              scenes: applyDistinctDesigns(generatedPlan.scenes, colorShuffleTick),
+            }
+          : generatedPlan
+      );
       setAutoPlayTick((t) => t + 1);
       setActiveTab('workspace');
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'حدث خطأ غير متوقع أثناء إنشاء الفيديو.');
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setErrorMessage('استغرق الطلب وقتاً أطول من المعتاد. يرجى المحاولة مرة أخرى.');
+      } else {
+        setErrorMessage(err instanceof Error ? err.message : 'حدث خطأ غير متوقع أثناء إنشاء الفيديو.');
+      }
     } finally {
+      clearTimeout(timeoutId);
       setIsGenerating(false);
     }
   };
@@ -184,6 +256,20 @@ export default function App() {
     exportAbortRef.current = controller;
 
     try {
+      // Ensure uploaded logo & screenshots are fully decoded before recording starts
+      const [decodedLogo, decodedScreens] = await Promise.all([
+        logoImgRef.current?.complete
+          ? Promise.resolve(logoImgRef.current)
+          : logoDataUrl
+            ? decodeImage(logoDataUrl)
+            : Promise.resolve(null),
+        screenImgsRef.current.length === screenshotDataUrls.length
+          ? Promise.resolve(screenImgsRef.current)
+          : Promise.all(screenshotDataUrls.map(decodeImage)).then((imgs) =>
+              imgs.filter((im): im is HTMLImageElement => im !== null)
+            ),
+      ]);
+
       const result = await exportMotionVideo({
         plan,
         colors,
@@ -192,8 +278,9 @@ export default function App() {
         transition,
         exportQuality,
         durationSeconds,
-        logoImage: logoImgRef.current,
-        screenshotImages: screenImgsRef.current,
+        logoImage: decodedLogo,
+        screenshotImages: decodedScreens,
+        videoObjectUrls,
         showSubtitles,
         onProgress: (p) => setExportProgress(p),
         signal: controller.signal,
@@ -237,6 +324,355 @@ export default function App() {
   const handleSeekHandled = useCallback(() => {
     setSeekToTime(null);
   }, []);
+
+  const applyDistinctDesigns = useCallback(
+    (scenes: MotionScene[], offset = 0): MotionScene[] =>
+      scenes.map((scene, idx) => ({
+        ...scene,
+        sceneColors: { ...SCENE_COLOR_THEMES[(idx + offset) % SCENE_COLOR_THEMES.length] },
+        designVariant: (idx + offset) % DESIGN_VARIANT_NAMES.length,
+      })),
+    []
+  );
+
+  const clearDistinctDesigns = useCallback(
+    (scenes: MotionScene[]): MotionScene[] =>
+      scenes.map((scene) => ({
+        ...scene,
+        sceneColors: undefined,
+        designVariant: undefined,
+      })),
+    []
+  );
+
+  const toggleMultiColorMode = () => {
+    const next = !multiColorMode;
+    setMultiColorMode(next);
+    setPlan((prev) => ({
+      ...prev,
+      scenes: next
+        ? applyDistinctDesigns(prev.scenes, colorShuffleTick)
+        : clearDistinctDesigns(prev.scenes),
+    }));
+  };
+
+  const shuffleSceneDesigns = () => {
+    const nextTick = colorShuffleTick + 1;
+    setColorShuffleTick(nextTick);
+    setMultiColorMode(true);
+    setPlan((prev) => ({
+      ...prev,
+      scenes: applyDistinctDesigns(prev.scenes, nextTick),
+    }));
+  };
+
+  const insertEmbeddedVideoClip = useCallback(
+    (videos: UploadedVideoAsset[], videoIndex: number) => {
+      const vid = videos[videoIndex];
+      if (!vid) return;
+      const isEn = plan.detectedLanguage === 'en';
+      const clipDuration = Math.max(3, Math.min(12, Math.round(vid.duration * 2) / 2));
+      const nextIdx = plan.scenes.length;
+      const clipScene: MotionScene = {
+        id: `scene-${Date.now()}-vid`,
+        type: 'video_clip',
+        duration: clipDuration,
+        headline: isEn ? plan.brandName : 'مقطع مدمج داخل الفيديو',
+        subheadline: isEn ? 'Integrated into your motion video' : 'مضاف داخل الفيديو بنفس الهوية',
+        caption: isEn ? 'Edit text, logo or trim anytime' : 'يمكنك تعديل النص أو الشعار أو القص من المحرر',
+        badgeText: isEn ? 'Embedded Clip' : 'فيديو مدمج',
+        videoIndex,
+        clipStart: 0,
+        showLogo: true,
+        sceneColors: multiColorMode
+          ? { ...SCENE_COLOR_THEMES[(nextIdx + colorShuffleTick) % SCENE_COLOR_THEMES.length] }
+          : undefined,
+        designVariant: multiColorMode
+          ? (nextIdx + colorShuffleTick) % DESIGN_VARIANT_NAMES.length
+          : undefined,
+      };
+
+      const nextScenes = [...plan.scenes];
+      const outroIdx = nextScenes.findIndex((s) => s.type === 'cta_outro');
+      const insertAt = outroIdx !== -1 ? outroIdx : nextScenes.length;
+      nextScenes.splice(insertAt, 0, clipScene);
+
+      const startSec = nextScenes.slice(0, insertAt).reduce((acc, s) => acc + s.duration, 0);
+      setPlan({ ...plan, scenes: nextScenes });
+      setSeekToTime(startSec);
+    },
+    [plan, multiColorMode, colorShuffleTick]
+  );
+
+  const buildMainVideoPlan = useCallback(
+    (videos: UploadedVideoAsset[], videoIndex: number) => {
+      const vid = videos[videoIndex];
+      if (!vid) return;
+      const isEn = language === 'en' || (language === 'auto' && plan.detectedLanguage === 'en');
+      const segCount = vid.duration > 36 ? 4 : vid.duration > 18 ? 3 : vid.duration > 8 ? 2 : 1;
+      const segDur = Math.max(3, Number((vid.duration / segCount).toFixed(1)));
+
+      const builtScenes: MotionScene[] = [];
+      for (let i = 0; i < segCount; i++) {
+        const start = Number((i * segDur).toFixed(1));
+        builtScenes.push({
+          id: `main-vid-${Date.now()}-${i}`,
+          type: 'video_clip',
+          duration: segDur,
+          headline: i === 0 ? plan.brandName || '' : '',
+          subheadline: '',
+          caption: '',
+          badgeText: isEn ? `Part ${i + 1}` : `المقطع ${i + 1}`,
+          videoIndex,
+          clipStart: start,
+          showLogo: true,
+        });
+      }
+
+      const finalScenes = multiColorMode
+        ? applyDistinctDesigns(builtScenes, colorShuffleTick)
+        : builtScenes;
+      const totalDur = Math.max(
+        10,
+        Math.min(120, Math.round(finalScenes.reduce((acc, s) => acc + s.duration, 0)))
+      );
+
+      setDurationSeconds(totalDur);
+      setPlan((prev) => ({
+        ...prev,
+        detectedLanguage: isEn ? 'en' : 'ar',
+        scenes: finalScenes,
+      }));
+      setSeekToTime(0);
+      setAutoPlayTick((t) => t + 1);
+    },
+    [language, plan.detectedLanguage, plan.brandName, multiColorMode, colorShuffleTick, applyDistinctDesigns]
+  );
+
+  const handleAssembleImagesVideo = useCallback(
+    (imagesList: string[] = screenshotDataUrls) => {
+      if (imagesList.length === 0) {
+        setErrorMessage('ارفع صورة واحدة على الأقل لتجميعها في فيديو موشن جرافيك.');
+        return;
+      }
+      setErrorMessage(null);
+      const isEn = language === 'en' || (language === 'auto' && plan.detectedLanguage === 'en');
+      const hasLogo = Boolean(logoDataUrl);
+      const photoScenesCount = imagesList.length;
+      const introDur = hasLogo ? 2.5 : 0;
+      const targetTotal = Math.max(
+        photoScenesCount * 3.5 + introDur,
+        Math.min(120, durationSeconds)
+      );
+      const perPhotoDur = Math.max(
+        2.5,
+        Math.min(10, Number(((targetTotal - introDur) / photoScenesCount).toFixed(1)))
+      );
+
+      const assembled: MotionScene[] = [];
+      if (hasLogo) {
+        assembled.push({
+          id: `photos-intro-${Date.now()}`,
+          type: 'logo_intro',
+          duration: introDur,
+          headline: plan.brandName || (isEn ? 'Featured Gallery' : 'عرض الصور المميزة'),
+          subheadline: plan.tagline || '',
+          caption: '',
+          badgeText: '',
+          showLogo: true,
+        });
+      }
+
+      imagesList.forEach((_, idx) => {
+        const focusPresets = [
+          { x: 0.5, y: 0.45 },
+          { x: 0.35, y: 0.4 },
+          { x: 0.65, y: 0.48 },
+          { x: 0.48, y: 0.35 },
+        ];
+        assembled.push({
+          id: `photo-scene-${Date.now()}-${idx}`,
+          type: 'website_showcase',
+          duration: perPhotoDur,
+          headline: '',
+          subheadline: '',
+          caption: '',
+          badgeText: '',
+          imageIndex: idx,
+          frameStyle: 'clean',
+          showLogo: true,
+          focusPoint: focusPresets[idx % focusPresets.length],
+        });
+      });
+
+      const finalScenes = multiColorMode
+        ? applyDistinctDesigns(assembled, colorShuffleTick)
+        : assembled;
+
+      const totalDur = Math.max(
+        10,
+        Math.min(120, Math.round(finalScenes.reduce((acc, s) => acc + s.duration, 0)))
+      );
+
+      setDurationSeconds(totalDur);
+      setPlan((prev) => ({
+        ...prev,
+        detectedLanguage: isEn ? 'en' : 'ar',
+        scenes: finalScenes,
+      }));
+      setSeekToTime(0);
+      setAutoPlayTick((t) => t + 1);
+      setActiveTab('workspace');
+    },
+    [
+      screenshotDataUrls,
+      language,
+      plan.detectedLanguage,
+      plan.brandName,
+      plan.tagline,
+      logoDataUrl,
+      durationSeconds,
+      multiColorMode,
+      colorShuffleTick,
+      applyDistinctDesigns,
+    ]
+  );
+
+  const handleAddPhotosInsideVideo = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const isImageFile = (f: File) =>
+      f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(f.name);
+    const remaining = Math.max(0, 12 - screenshotDataUrls.length);
+    if (remaining === 0) {
+      setErrorMessage('تم الوصول إلى الحد الأقصى للصور (12 صورة). يمكنك استبدال صورة من المحرر.');
+      return;
+    }
+
+    const picked = Array.from(fileList).filter(isImageFile).slice(0, remaining);
+    if (picked.length === 0) return;
+
+    try {
+      const compressed = (
+        await Promise.all(picked.map((f) => compressImageFile(f, 1440, 0.86)))
+      ).filter(Boolean);
+      if (compressed.length === 0) return;
+
+      const startIdx = screenshotDataUrls.length;
+      const nextImages = [...screenshotDataUrls, ...compressed];
+      setScreenshotDataUrls(nextImages);
+
+      const newScenes: MotionScene[] = compressed.map((_, offset) => {
+        const imgIdx = startIdx + offset;
+        const sceneOrder = plan.scenes.length + offset;
+        return {
+          id: `photo-add-${Date.now()}-${offset}`,
+          type: 'website_showcase',
+          duration: 4,
+          headline: '',
+          subheadline: '',
+          caption: '',
+          badgeText: '',
+          imageIndex: imgIdx,
+          frameStyle: 'clean',
+          showLogo: true,
+          sceneColors: multiColorMode
+            ? { ...SCENE_COLOR_THEMES[(sceneOrder + colorShuffleTick) % SCENE_COLOR_THEMES.length] }
+            : undefined,
+          designVariant: multiColorMode
+            ? (sceneOrder + colorShuffleTick) % DESIGN_VARIANT_NAMES.length
+            : undefined,
+          focusPoint: { x: 0.5, y: 0.45 },
+        };
+      });
+
+      const nextScenes = [...plan.scenes];
+      const outroIdx = nextScenes.findIndex((s) => s.type === 'cta_outro');
+      const insertAt = outroIdx !== -1 ? outroIdx : nextScenes.length;
+      nextScenes.splice(insertAt, 0, ...newScenes);
+
+      const startSec = nextScenes.slice(0, insertAt).reduce((acc, s) => acc + s.duration, 0);
+      setPlan({ ...plan, scenes: nextScenes });
+      setSeekToTime(startSec);
+    } catch {
+      setErrorMessage('تعذر قراءة إحدى الصور المحددة.');
+    }
+  };
+
+  const handleVideosUploaded = (
+    nextList: UploadedVideoAsset[],
+    firstNewIndex: number,
+    role: VideoRole
+  ) => {
+    if (role === 'main') {
+      const normalized = nextList.map((v, i) => ({
+        ...v,
+        role: i === firstNewIndex ? ('main' as VideoRole) : ('embedded' as VideoRole),
+      }));
+      setUploadedVideos(normalized);
+      buildMainVideoPlan(normalized, firstNewIndex);
+    } else {
+      setUploadedVideos(nextList);
+      insertEmbeddedVideoClip(nextList, firstNewIndex);
+    }
+  };
+
+  const handleSetVideoRole = (videoIndex: number, role: VideoRole) => {
+    if (!uploadedVideos[videoIndex]) return;
+    if (role === 'main') {
+      const normalized = uploadedVideos.map((v, i) => ({
+        ...v,
+        role: i === videoIndex ? ('main' as VideoRole) : ('embedded' as VideoRole),
+      }));
+      setUploadedVideos(normalized);
+      buildMainVideoPlan(normalized, videoIndex);
+    } else {
+      const updated = uploadedVideos.map((v, i) =>
+        i === videoIndex ? { ...v, role: 'embedded' as VideoRole } : v
+      );
+      setUploadedVideos(updated);
+      insertEmbeddedVideoClip(updated, videoIndex);
+    }
+  };
+
+  const handleQuickAddBlankScene = (explicitType?: SceneType) => {
+    const mainVidIndex = uploadedVideos.findIndex((v) => v.role === 'main');
+    const chosenVideoIndex = mainVidIndex !== -1 ? mainVidIndex : 0;
+    const defaultType: SceneType =
+      explicitType ??
+      (uploadedVideos.length > 0
+        ? 'video_clip'
+        : screenshotDataUrls.length > 0
+          ? 'website_showcase'
+          : 'kinetic_typography');
+
+    const created = createBlankDesignScene(
+      defaultType,
+      plan,
+      screenshotDataUrls.length,
+      uploadedVideos.length,
+      multiColorMode
+    );
+    if (defaultType === 'video_clip' && uploadedVideos.length > 0) {
+      created.videoIndex = chosenVideoIndex;
+    }
+
+    const nextScenes = [...plan.scenes];
+    const outroIdx = nextScenes.findIndex((s) => s.type === 'cta_outro');
+    const insertAt = outroIdx !== -1 ? outroIdx : nextScenes.length;
+    nextScenes.splice(insertAt, 0, created);
+    setPlan({ ...plan, scenes: nextScenes });
+    const startSec = nextScenes.slice(0, insertAt).reduce((acc, s) => acc + s.duration, 0);
+    setSeekToTime(startSec);
+    setActiveTab('editor');
+  };
+
+  const handleQuickDeleteScene = (idx: number) => {
+    if (plan.scenes.length <= 1) return;
+    setPlan({
+      ...plan,
+      scenes: plan.scenes.filter((_, i) => i !== idx),
+    });
+  };
 
   return (
     <div className="flex min-h-screen flex-col bg-[#090A0F] text-[#F4F6FB]">
@@ -354,18 +790,18 @@ export default function App() {
                 rows={4}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
-                placeholder="اكتب البرومت وفكرة الفيديو: اسم المشروع، المميزات، العروض، أو خطوات العرض..."
+                placeholder="اكتب البرومت وفكرة الفيديو (أو ارفع صوراً واضغط إنشاء لتجميعها مباشرة كفيديو موشن جرافيك)..."
                 className="w-full rounded-lg border border-white/10 bg-[#121521] p-3 text-sm leading-relaxed text-slate-100 placeholder-slate-500 focus:border-[#FF5A36] focus:outline-none"
               />
             </section>
 
             <hr className="border-white/[0.08]" />
 
-            {/* 2. Optional Brand Assets (Logo + Multiple Website Screenshots) */}
+            {/* 2. Optional Brand Assets (Logo + Multiple Website/Gallery Images) */}
             <section className="space-y-4">
               <div className="flex items-center gap-2 text-sm font-bold text-white">
                 <Layers className="h-4 w-4 text-[#FF5A36]" />
-                <span>ملفات الهوية والموقع</span>
+                <span>ملفات الهوية والصور والفيديو</span>
               </div>
 
               <AssetUploader
@@ -376,11 +812,22 @@ export default function App() {
               />
 
               <MultiImageUploader
-                label="صور من داخل الموقع"
-                helperText="ارفع صورة أو أكثر من صفحات موقعك"
+                label="صور لتجميعها أو عرضها بالفيديو"
+                helperText="ارفع صوراً لتجميعها في فيديو موشن جرافيك"
                 values={screenshotDataUrls}
                 onChange={setScreenshotDataUrls}
-                maxImages={6}
+                onAssemblePhotosVideo={() => handleAssembleImagesVideo()}
+                maxImages={12}
+              />
+
+              <VideoUploader
+                values={uploadedVideos}
+                defaultRole={defaultVideoRole}
+                onChangeDefaultRole={setDefaultVideoRole}
+                onChange={setUploadedVideos}
+                onSetVideoRole={handleSetVideoRole}
+                onVideosUploaded={handleVideosUploaded}
+                maxVideos={4}
               />
             </section>
 
@@ -445,21 +892,35 @@ export default function App() {
 
             <hr className="border-white/[0.08]" />
 
-            {/* 5. Video Colors */}
+            {/* 5. Video Colors & Multi-Scene Styles */}
             <section className="space-y-3.5">
-              <div className="flex items-center gap-2 text-sm font-bold text-white">
-                <Palette className="h-4 w-4 text-[#FF5A36]" />
-                <span>ألوان الفيديو</span>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-white">
+                  <Palette className="h-4 w-4 text-[#FF5A36]" />
+                  <span>ألوان الفيديو</span>
+                </div>
+                {multiColorMode && (
+                  <span className="text-[11px] font-semibold text-[#FF5A36]">متنوع تلقائياً</span>
+                )}
               </div>
 
               <div className="grid grid-cols-3 gap-2">
                 {COLOR_PALETTES.map((palette) => {
-                  const active = colors.id === palette.id;
+                  const active = !multiColorMode && colors.id === palette.id;
                   return (
                     <button
                       key={palette.id}
                       type="button"
-                      onClick={() => setColors(palette)}
+                      onClick={() => {
+                        setColors(palette);
+                        if (multiColorMode) {
+                          setMultiColorMode(false);
+                          setPlan((prev) => ({
+                            ...prev,
+                            scenes: clearDistinctDesigns(prev.scenes),
+                          }));
+                        }
+                      }}
                       className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-right transition-colors ${
                         active
                           ? 'border-[#FF5A36] bg-[#FF5A36]/12 text-white'
@@ -485,7 +946,13 @@ export default function App() {
                   <input
                     type="color"
                     value={colors.background}
-                    onChange={(e) => setColors({ ...colors, id: 'custom', background: e.target.value })}
+                    onChange={(e) => {
+                      setColors({ ...colors, id: 'custom', background: e.target.value });
+                      if (multiColorMode) {
+                        setMultiColorMode(false);
+                        setPlan((prev) => ({ ...prev, scenes: clearDistinctDesigns(prev.scenes) }));
+                      }
+                    }}
                     className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0"
                   />
                 </label>
@@ -494,7 +961,13 @@ export default function App() {
                   <input
                     type="color"
                     value={colors.primary}
-                    onChange={(e) => setColors({ ...colors, id: 'custom', primary: e.target.value })}
+                    onChange={(e) => {
+                      setColors({ ...colors, id: 'custom', primary: e.target.value });
+                      if (multiColorMode) {
+                        setMultiColorMode(false);
+                        setPlan((prev) => ({ ...prev, scenes: clearDistinctDesigns(prev.scenes) }));
+                      }
+                    }}
                     className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0"
                   />
                 </label>
@@ -503,10 +976,54 @@ export default function App() {
                   <input
                     type="color"
                     value={colors.text}
-                    onChange={(e) => setColors({ ...colors, id: 'custom', text: e.target.value })}
+                    onChange={(e) => {
+                      setColors({ ...colors, id: 'custom', text: e.target.value });
+                      if (multiColorMode) {
+                        setMultiColorMode(false);
+                        setPlan((prev) => ({ ...prev, scenes: clearDistinctDesigns(prev.scenes) }));
+                      }
+                    }}
                     className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0"
                   />
                 </label>
+              </div>
+
+              {/* Per-Scene Distinct Colors & Layouts Mode */}
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  onClick={toggleMultiColorMode}
+                  className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-xs font-bold transition-colors ${
+                    multiColorMode
+                      ? 'border-[#FF5A36] bg-[#FF5A36]/15 text-white'
+                      : 'border-white/15 bg-[#121521] text-slate-200 hover:border-[#FF5A36]/60'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="h-3.5 w-3.5 text-[#FF5A36]" />
+                    <span>كل مقطع بألوان وتصميم مختلف</span>
+                  </span>
+                  <span className="flex items-center gap-1">
+                    {SCENE_COLOR_THEMES.slice(0, 4).map((theme) => (
+                      <span
+                        key={theme.id}
+                        className="h-2.5 w-2.5 rounded-full border border-white/25"
+                        style={{ backgroundColor: theme.primary }}
+                      />
+                    ))}
+                  </span>
+                </button>
+
+                {multiColorMode && (
+                  <button
+                    type="button"
+                    onClick={shuffleSceneDesigns}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-[#141724] py-1.5 text-[11px] font-semibold text-slate-300 transition-colors hover:border-[#FF5A36]/50 hover:text-white"
+                  >
+                    <RefreshCw className="h-3 w-3 text-[#FF5A36]" />
+                    <span>تبديل وتنويع الألوان والأشكال</span>
+                  </button>
+                )}
               </div>
             </section>
 
@@ -698,6 +1215,7 @@ export default function App() {
                 durationSeconds={durationSeconds}
                 logoDataUrl={logoDataUrl}
                 screenshotDataUrls={screenshotDataUrls}
+                videoObjectUrls={videoObjectUrls}
                 showSubtitles={showSubtitles}
                 onToggleSubtitles={() => setShowSubtitles((s) => !s)}
                 onExportVideo={handleExportVideo}
@@ -712,24 +1230,61 @@ export default function App() {
               {activeTab === 'editor' ? (
                 <SceneEditor
                   plan={plan}
-                  screenshotCount={screenshotDataUrls.length}
+                  screenshotDataUrls={screenshotDataUrls}
+                  onChangeScreenshots={setScreenshotDataUrls}
+                  logoDataUrl={logoDataUrl}
+                  onChangeLogo={setLogoDataUrl}
+                  uploadedVideos={uploadedVideos}
+                  multiColorMode={multiColorMode}
+                  defaultColors={colors}
                   onChangePlan={setPlan}
                   onJumpToTime={(t) => setSeekToTime(t)}
                 />
               ) : (
                 /* Clean Workspace Summary Strip under Player */
                 <div className="space-y-4">
+                  <input
+                    ref={quickAddPhotoInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      handleAddPhotosInsideVideo(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="font-display text-sm font-bold text-white">
                       خط زمني للمشاهد ({plan.scenes.length} مشاهد)
                     </h2>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('editor')}
-                      className="text-xs font-semibold text-[#FF5A36] hover:underline"
-                    >
-                      تعديل نصوص ومشاهد الفيديو
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => quickAddPhotoInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#FF5A36]/40 bg-[#FF5A36]/12 px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-[#FF5A36]"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        <span>إضافة صور داخل الفيديو</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleQuickAddBlankScene()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#121521] px-2.5 py-1 text-xs font-semibold text-slate-200 transition-colors hover:border-[#FF5A36] hover:text-white"
+                      >
+                        <Plus className="h-3.5 w-3.5 text-[#FF5A36]" />
+                        <span>إضافة مقطع بنفس التصميم</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('editor')}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#FF5A36] hover:underline"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        <span>تعديل الشعار والكلام والصور</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -737,28 +1292,73 @@ export default function App() {
                       const startSec = plan.scenes
                         .slice(0, idx)
                         .reduce((acc, item) => acc + item.duration, 0);
+                      const scenePalette = scene.sceneColors || colors;
                       return (
-                        <button
+                        <div
                           key={scene.id}
-                          type="button"
-                          onClick={() => setSeekToTime(startSec)}
-                          className="rounded-xl border border-white/10 bg-[#11131C] p-3.5 text-right transition-colors hover:border-white/25 hover:bg-[#151825]"
+                          className="group relative flex flex-col justify-between rounded-xl border border-white/10 bg-[#11131C] p-3.5 text-right transition-colors hover:border-white/25 hover:bg-[#151825]"
                         >
-                          <div className="flex items-center justify-between text-[11px] text-slate-400">
-                            <span className="font-mono-nums font-bold text-[#FF5A36]">
-                              {String(idx + 1).padStart(2, '0')}
-                            </span>
-                            <span className="font-mono-nums">{scene.duration.toFixed(1)}s</span>
+                          <button
+                            type="button"
+                            onClick={() => setSeekToTime(startSec)}
+                            className="w-full text-right"
+                          >
+                            <div className="flex items-center justify-between text-[11px] text-slate-400">
+                              <span className="flex items-center gap-1.5">
+                                <span className="font-mono-nums font-bold text-[#FF5A36]">
+                                  {String(idx + 1).padStart(2, '0')}
+                                </span>
+                                <span
+                                  className="h-2.5 w-2.5 rounded-full border border-white/20"
+                                  style={{ backgroundColor: scenePalette.primary }}
+                                />
+                              </span>
+                              <span className="font-mono-nums">{scene.duration.toFixed(1)}s</span>
+                            </div>
+                            <p className="font-display mt-1.5 truncate text-xs font-bold text-white">
+                              {scene.headline || 'مقطع فارغ جاهز للإضافة'}
+                            </p>
+                            <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-400">
+                              {scene.caption || scene.subheadline || 'اضغط تعديل لإضافة نص أو صورة أو تغيير الشعار'}
+                            </p>
+                          </button>
+
+                          <div className="mt-2.5 flex items-center justify-between border-t border-white/[0.06] pt-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSeekToTime(startSec);
+                                setActiveTab('editor');
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-300 hover:text-[#FF5A36]"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              <span>تعديل</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleQuickDeleteScene(idx)}
+                              disabled={plan.scenes.length <= 1}
+                              title="حذف المقطع"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-rose-400 disabled:opacity-30"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>حذف</span>
+                            </button>
                           </div>
-                          <p className="font-display mt-1.5 truncate text-xs font-bold text-white">
-                            {scene.headline}
-                          </p>
-                          <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-slate-400">
-                            {scene.caption || scene.subheadline}
-                          </p>
-                        </button>
+                        </div>
                       );
                     })}
+
+                    <button
+                      type="button"
+                      onClick={() => handleQuickAddBlankScene()}
+                      className="flex min-h-[112px] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-white/15 bg-[#0D0F16] p-3.5 text-slate-400 transition-colors hover:border-[#FF5A36] hover:text-white"
+                    >
+                      <Plus className="h-5 w-5 text-[#FF5A36]" />
+                      <span className="text-xs font-semibold">إضافة مقطع بنفس التصميم</span>
+                      <span className="text-[10px] text-slate-500">مقطع فارغ لتضيف عليه ما تريد</span>
+                    </button>
                   </div>
                 </div>
               )}

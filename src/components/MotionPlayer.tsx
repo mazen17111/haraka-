@@ -9,6 +9,7 @@ import type {
   VideoLanguage,
 } from '../types/motion';
 import { getCanvasResolution, renderMotionFrame } from '../engine/motionRenderer';
+import { syncVideoElements } from '../utils/videoSync';
 
 interface MotionPlayerProps {
   plan: StoryboardPlan;
@@ -21,6 +22,7 @@ interface MotionPlayerProps {
   durationSeconds: number;
   logoDataUrl: string | null;
   screenshotDataUrls: string[];
+  videoObjectUrls: string[];
   showSubtitles: boolean;
   onToggleSubtitles: () => void;
   onExportVideo: () => void;
@@ -51,6 +53,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({
   durationSeconds,
   logoDataUrl,
   screenshotDataUrls,
+  videoObjectUrls,
   showSubtitles,
   onToggleSubtitles,
   onExportVideo,
@@ -71,6 +74,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({
   const currentTimeRef = useRef(0);
   const logoImageRef = useRef<HTMLImageElement | null>(null);
   const screenshotImagesRef = useRef<HTMLImageElement[]>([]);
+  const videoElementsRef = useRef<HTMLVideoElement[]>([]);
   const [assetTick, setAssetTick] = useState(0);
 
   const effectiveDuration = useMemo(() => {
@@ -136,14 +140,57 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({
     };
   }, [screenshotDataUrls]);
 
+  // Preload hidden HTMLVideoElement instances for uploaded external videos
+  useEffect(() => {
+    if (!videoObjectUrls || videoObjectUrls.length === 0) {
+      videoElementsRef.current.forEach((v) => {
+        try {
+          v.pause();
+          v.removeAttribute('src');
+        } catch {
+          // ignore
+        }
+      });
+      videoElementsRef.current = [];
+      setAssetTick((t) => t + 1);
+      return;
+    }
+
+    const els = videoObjectUrls.map((url) => {
+      const vid = document.createElement('video');
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.preload = 'auto';
+      vid.src = url;
+      vid.onloadeddata = () => setAssetTick((t) => t + 1);
+      vid.onseeked = () => setAssetTick((t) => t + 1);
+      return vid;
+    });
+    videoElementsRef.current = els;
+    setAssetTick((t) => t + 1);
+
+    return () => {
+      els.forEach((v) => {
+        try {
+          v.pause();
+          v.removeAttribute('src');
+        } catch {
+          // ignore
+        }
+      });
+    };
+  }, [videoObjectUrls]);
+
   const resolution = useMemo(() => getCanvasResolution(aspectRatio, 'preview'), [aspectRatio]);
 
   const drawAtTime = useCallback(
-    (timeSec: number) => {
+    (timeSec: number, playingState = false) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
+
+      syncVideoElements(videoElementsRef.current, plan.scenes, timeSec, playingState);
 
       const scene = renderMotionFrame({
         ctx,
@@ -158,6 +205,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({
         transition,
         logoImage: logoImageRef.current,
         screenshotImages: screenshotImagesRef.current,
+        videoElements: videoElementsRef.current,
         showSubtitles,
       });
       return scene;
@@ -174,11 +222,11 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({
     ]
   );
 
-  // Redraw when static props change
+  // Redraw when static props or assets change
   useEffect(() => {
-    const scene = drawAtTime(currentTimeRef.current);
+    const scene = drawAtTime(currentTimeRef.current, isPlaying);
     if (scene) setActiveSceneTitle(scene.headline);
-  }, [drawAtTime, fontsLoaded, assetTick]);
+  }, [drawAtTime, fontsLoaded, assetTick, isPlaying]);
 
   // Auto-play whenever a new video storyboard is generated
   useEffect(() => {
@@ -195,14 +243,17 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({
     const clamped = Math.max(0, Math.min(effectiveDuration, seekToTime));
     currentTimeRef.current = clamped;
     setUiTime(clamped);
-    const scene = drawAtTime(clamped);
+    const scene = drawAtTime(clamped, isPlaying);
     if (scene) setActiveSceneTitle(scene.headline);
     onSeekHandled();
-  }, [seekToTime, effectiveDuration, drawAtTime, onSeekHandled]);
+  }, [seekToTime, effectiveDuration, drawAtTime, onSeekHandled, isPlaying]);
 
   // Zero-jank 60fps Canvas loop (syncs React slider/timecode every ~100ms)
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying) {
+      syncVideoElements(videoElementsRef.current, plan.scenes, currentTimeRef.current, false);
+      return;
+    }
 
     let rafId = 0;
     let lastPerf = performance.now();
@@ -212,18 +263,18 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({
       const dt = Math.min(0.1, (now - lastPerf) / 1000);
       lastPerf = now;
 
-      let next = currentTimeRef.current + dt;
+      const next = currentTimeRef.current + dt;
       if (next >= effectiveDuration) {
         currentTimeRef.current = 0;
         setUiTime(0);
         setIsPlaying(false);
-        const s = drawAtTime(0);
+        const s = drawAtTime(0, false);
         if (s) setActiveSceneTitle(s.headline);
         return;
       }
 
       currentTimeRef.current = next;
-      const scene = drawAtTime(next);
+      const scene = drawAtTime(next, true);
 
       if (now - lastUiSync >= 95) {
         lastUiSync = now;
@@ -238,12 +289,13 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({
 
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlaying, effectiveDuration, drawAtTime]);
+  }, [isPlaying, effectiveDuration, drawAtTime, plan.scenes]);
 
   const togglePlay = () => {
     if (isPlaying) {
       setIsPlaying(false);
       setUiTime(currentTimeRef.current);
+      syncVideoElements(videoElementsRef.current, plan.scenes, currentTimeRef.current, false);
     } else {
       if (currentTimeRef.current >= effectiveDuration - 0.1) {
         currentTimeRef.current = 0;
@@ -262,7 +314,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({
   const handleScrub = (val: number) => {
     currentTimeRef.current = val;
     setUiTime(val);
-    const scene = drawAtTime(val);
+    const scene = drawAtTime(val, isPlaying);
     if (scene) setActiveSceneTitle(scene.headline);
   };
 

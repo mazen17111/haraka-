@@ -22,6 +22,7 @@ export interface RenderOptions {
   transition?: TransitionType;
   logoImage: HTMLImageElement | null;
   screenshotImages: HTMLImageElement[];
+  videoElements?: HTMLVideoElement[];
   showSubtitles: boolean;
 }
 
@@ -163,15 +164,220 @@ function drawAnimatedBackground(
   width: number,
   height: number,
   t: number,
-  colors: VideoColors
+  colors: VideoColors,
+  designVariant = 0
 ) {
-  // Base solid fill
+  const variant = ((Math.round(designVariant) % 6) + 6) % 6;
+  const lightBg = isLightColor(colors.background);
+
+  // Base fill
   ctx.fillStyle = colors.background;
   ctx.fillRect(0, 0, width, height);
 
-  const lightBg = isLightColor(colors.background);
+  // Variant 1: Diagonal Slash Brutalist
+  if (variant === 1) {
+    const slide = Math.sin(t * 0.4) * width * 0.03;
+    ctx.save();
+    ctx.fillStyle = hexToRgba(colors.surface, 0.95);
+    ctx.beginPath();
+    ctx.moveTo(width * 0.42 + slide, 0);
+    ctx.lineTo(width, 0);
+    ctx.lineTo(width, height);
+    ctx.lineTo(width * 0.22 + slide, height);
+    ctx.closePath();
+    ctx.fill();
 
-  // Moving ambient radial orbs
+    // Bold diagonal accent ribbon
+    ctx.strokeStyle = hexToRgba(colors.primary, 0.75);
+    ctx.lineWidth = Math.max(6, Math.round(Math.min(width, height) * 0.012));
+    ctx.beginPath();
+    ctx.moveTo(width * 0.42 + slide, 0);
+    ctx.lineTo(width * 0.22 + slide, height);
+    ctx.stroke();
+
+    // Parallel geometric stripes
+    ctx.strokeStyle = hexToRgba(colors.accent, 0.18);
+    ctx.lineWidth = 2;
+    for (let i = -2; i <= 3; i++) {
+      const xOff = i * 44;
+      ctx.beginPath();
+      ctx.moveTo(width * 0.42 + slide + xOff, 0);
+      ctx.lineTo(width * 0.22 + slide + xOff, height);
+      ctx.stroke();
+    }
+
+    // Corner framing brackets
+    const pad = Math.round(Math.min(width, height) * 0.05);
+    const arm = Math.round(Math.min(width, height) * 0.06);
+    ctx.strokeStyle = hexToRgba(colors.primary, 0.55);
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(pad, pad + arm);
+    ctx.lineTo(pad, pad);
+    ctx.lineTo(pad + arm, pad);
+    ctx.moveTo(width - pad - arm, height - pad);
+    ctx.lineTo(width - pad, height - pad);
+    ctx.lineTo(width - pad, height - pad - arm);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // Variant 2: Editorial Split Panel
+  if (variant === 2) {
+    ctx.save();
+    const panelW = width * 0.24;
+    const pulse = Math.sin(t * 0.5) * 8;
+    ctx.fillStyle = hexToRgba(colors.primary, lightBg ? 0.16 : 0.2);
+    ctx.fillRect(0, 0, panelW + pulse, height);
+
+    ctx.fillStyle = colors.primary;
+    ctx.fillRect(panelW + pulse - 4, 0, 4, height);
+
+    // Subtle horizontal editorial hairlines
+    ctx.strokeStyle = lightBg ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.06)';
+    ctx.lineWidth = 1;
+    const rows = 6;
+    for (let r = 1; r < rows; r++) {
+      const y = (height / rows) * r;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+
+    // Accent corner orb
+    const g = ctx.createRadialGradient(width * 0.85, height * 0.2, 0, width * 0.85, height * 0.2, width * 0.45);
+    g.addColorStop(0, hexToRgba(colors.accent, 0.24));
+    g.addColorStop(1, hexToRgba(colors.accent, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+    return;
+  }
+
+  // Variant 3: Cyber Horizon Perspective Grid
+  if (variant === 3) {
+    ctx.save();
+    const horizonY = height * 0.46;
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+    skyGrad.addColorStop(0, colors.background);
+    skyGrad.addColorStop(1, hexToRgba(colors.primary, 0.22));
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, width, horizonY);
+
+    // Horizon glow line
+    ctx.strokeStyle = colors.accent;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(0, horizonY);
+    ctx.lineTo(width, horizonY);
+    ctx.stroke();
+
+    // Perspective converging rays
+    ctx.strokeStyle = hexToRgba(colors.primary, 0.24);
+    ctx.lineWidth = 1.2;
+    const vpX = width * 0.5;
+    for (let i = -8; i <= 8; i++) {
+      ctx.beginPath();
+      ctx.moveTo(vpX + i * (width * 0.04), horizonY);
+      ctx.lineTo(vpX + i * (width * 0.22), height);
+      ctx.stroke();
+    }
+    // Scrolling horizontal depth lines
+    for (let j = 0; j < 7; j++) {
+      const prog = ((j / 7) + (t * 0.18)) % 1;
+      const y = horizonY + Math.pow(prog, 2) * (height - horizonY);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Variant 4: Bauhaus Geometric Blocks
+  if (variant === 4) {
+    ctx.save();
+    const s = Math.min(width, height);
+    const drift = Math.sin(t * 0.6) * 18;
+    const drift2 = Math.cos(t * 0.5) * 14;
+
+    // Large solid circle top-left
+    ctx.fillStyle = hexToRgba(colors.primary, lightBg ? 0.18 : 0.24);
+    ctx.beginPath();
+    ctx.arc(width * 0.12, height * 0.2 + drift, s * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Solid accent block bottom-right
+    drawRoundedRect(ctx, width * 0.72 + drift2, height * 0.64, s * 0.36, s * 0.36, 28);
+    ctx.fillStyle = hexToRgba(colors.accent, lightBg ? 0.18 : 0.2);
+    ctx.fill();
+
+    // Hollow bold ring center-right
+    ctx.strokeStyle = hexToRgba(colors.primary, 0.4);
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(width * 0.82, height * 0.25 - drift * 0.6, s * 0.11, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Crisp dot matrix accent
+    ctx.fillStyle = hexToRgba(colors.text, 0.14);
+    for (let gx = 0; gx < 5; gx++) {
+      for (let gy = 0; gy < 4; gy++) {
+        ctx.beginPath();
+        ctx.arc(width * 0.08 + gx * 22, height * 0.74 + gy * 22, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Variant 5: Aurora Wave & Bokeh Spotlight
+  if (variant === 5) {
+    ctx.save();
+    const gradTop = ctx.createRadialGradient(width * 0.5, height * 0.15, 0, width * 0.5, height * 0.15, Math.max(width, height) * 0.65);
+    gradTop.addColorStop(0, hexToRgba(colors.accent, 0.22));
+    gradTop.addColorStop(1, hexToRgba(colors.background, 0));
+    ctx.fillStyle = gradTop;
+    ctx.fillRect(0, 0, width, height);
+
+    // Layered flowing bezier waves
+    for (let w = 0; w < 2; w++) {
+      ctx.beginPath();
+      const baseY = height * (0.68 + w * 0.12);
+      ctx.moveTo(0, baseY);
+      ctx.bezierCurveTo(
+        width * 0.3,
+        baseY - 60 * Math.sin(t * 0.7 + w),
+        width * 0.65,
+        baseY + 70 * Math.cos(t * 0.6 + w),
+        width,
+        baseY - 20
+      );
+      ctx.lineTo(width, height);
+      ctx.lineTo(0, height);
+      ctx.closePath();
+      ctx.fillStyle = hexToRgba(w === 0 ? colors.primary : colors.accent, w === 0 ? 0.18 : 0.14);
+      ctx.fill();
+    }
+
+    // Soft floating bokeh circles
+    for (let b = 0; b < 6; b++) {
+      const bx = width * ((0.14 + b * 0.16 + Math.sin(t * 0.3 + b) * 0.03) % 1);
+      const by = height * (0.2 + ((b * 0.23 + Math.cos(t * 0.4 + b) * 0.05) % 0.6));
+      ctx.fillStyle = hexToRgba(b % 2 === 0 ? colors.primary : colors.accent, 0.14);
+      ctx.beginPath();
+      ctx.arc(bx, by, 14 + (b % 3) * 12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Variant 0 (Default): Orbit Ring Studio
   const orb1X = width * (0.25 + 0.12 * Math.sin(t * 0.45));
   const orb1Y = height * (0.28 + 0.1 * Math.cos(t * 0.35));
   const grad1 = ctx.createRadialGradient(orb1X, orb1Y, 0, orb1X, orb1Y, Math.max(width, height) * 0.55);
@@ -188,7 +394,6 @@ function drawAnimatedBackground(
   ctx.fillStyle = grad2;
   ctx.fillRect(0, 0, width, height);
 
-  // Subtle architectural kinetic grid
   const gridSpacing = Math.round(Math.min(width, height) / 10);
   const offset = (t * 14) % gridSpacing;
   ctx.strokeStyle = lightBg ? 'rgba(15, 23, 42, 0.045)' : 'rgba(255, 255, 255, 0.04)';
@@ -204,7 +409,6 @@ function drawAnimatedBackground(
   }
   ctx.stroke();
 
-  // Floating geometric vector rings
   ctx.save();
   ctx.strokeStyle = hexToRgba(colors.primary, lightBg ? 0.14 : 0.16);
   ctx.lineWidth = 1.5;
@@ -315,7 +519,7 @@ function drawLogoCornerBug(
     ctx.font = `700 ${Math.round(badgeH * 0.45)}px ${getFontFamily(language, 'display')}`;
     ctx.textAlign = isRtl ? 'right' : 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(brandName, isRtl ? width - pad : pad, y + badgeH / 2);
+    ctx.fillText(brandName, isRtl ? width - pad : pad, y + badgeH / 2, width * 0.38);
   }
   ctx.restore();
 }
@@ -329,7 +533,8 @@ function drawSceneContent(
   resolvedLanguage: ResolvedLanguage,
   sceneOpacityScale = 1
 ) {
-  const { width, height, plan, colors, aspectRatio, logoImage, screenshotImages } = opts;
+  const { width, height, plan, aspectRatio, logoImage, screenshotImages, videoElements = [] } = opts;
+  const colors = scene.sceneColors || opts.colors;
   const language = resolvedLanguage;
   const progress = clamp(localTime / Math.max(0.1, sceneDuration));
   const enter = easeOutExpo(clamp(localTime / 0.55));
@@ -414,27 +619,31 @@ function drawSceneContent(
     const lineH = headSize * 1.28;
     const baseY = height * 0.44 - ((lines.length - 1) * lineH) / 2 + (1 - t2) * 32;
 
-    lines.forEach((line, idx) => {
-      // Subtle highlight underline on first line
-      if (idx === 0) {
-        const m = ctx.measureText(line).width;
-        const uw = m * t2;
-        ctx.fillStyle = hexToRgba(colors.primary, 0.28);
-        drawRoundedRect(ctx, width / 2 - uw / 2, baseY + headSize * 0.24, uw, headSize * 0.26, 6);
-        ctx.fill();
-      }
-      ctx.fillStyle = colors.text;
-      ctx.fillText(line, width / 2, baseY + idx * lineH);
-    });
+    if (lines.length > 0) {
+      lines.forEach((line, idx) => {
+        // Subtle highlight underline on first line
+        if (idx === 0) {
+          const m = ctx.measureText(line).width;
+          const uw = m * t2;
+          ctx.fillStyle = hexToRgba(colors.primary, 0.28);
+          drawRoundedRect(ctx, width / 2 - uw / 2, baseY + headSize * 0.24, uw, headSize * 0.26, 6);
+          ctx.fill();
+        }
+        ctx.fillStyle = colors.text;
+        ctx.fillText(line, width / 2, baseY + idx * lineH);
+      });
+    }
 
-    ctx.globalAlpha = alpha * t3;
-    const subSize = Math.round(baseScale * 0.032);
-    ctx.font = `500 ${subSize}px ${getFontFamily(language, 'body')}`;
-    ctx.fillStyle = hexToRgba(colors.text, 0.78);
-    const subLines = wrapTextLines(ctx, scene.subheadline, width * 0.72, 2);
-    subLines.forEach((line, idx) => {
-      ctx.fillText(line, width / 2, baseY + lines.length * lineH + subSize * 0.9 + idx * subSize * 1.4);
-    });
+    if ((scene.subheadline || '').trim()) {
+      ctx.globalAlpha = alpha * t3;
+      const subSize = Math.round(baseScale * 0.032);
+      ctx.font = `500 ${subSize}px ${getFontFamily(language, 'body')}`;
+      ctx.fillStyle = hexToRgba(colors.text, 0.78);
+      const subLines = wrapTextLines(ctx, scene.subheadline, width * 0.72, 2);
+      subLines.forEach((line, idx) => {
+        ctx.fillText(line, width / 2, baseY + lines.length * lineH + subSize * 0.9 + idx * subSize * 1.4);
+      });
+    }
     ctx.restore();
   }
 
@@ -442,57 +651,77 @@ function drawSceneContent(
   else if (scene.type === 'website_showcase') {
     const frameEnter = easeOutExpo(clamp(localTime / 0.75));
     const textEnter = easeOutExpo(clamp((localTime - 0.15) / 0.6));
+    const hasTitleText = Boolean(
+      (scene.headline || '').trim() || (scene.subheadline || '').trim() || (scene.badgeText || '').trim()
+    );
 
-    // Layout differs slightly for Portrait vs Landscape/Square
-    const frameW = isPortrait ? width * 0.86 : aspectRatio === '1:1' ? width * 0.78 : width * 0.56;
-    const frameH = isPortrait ? height * 0.42 : aspectRatio === '1:1' ? height * 0.44 : height * 0.64;
-    const frameX = isPortrait || aspectRatio === '1:1'
+    // Layout differs slightly for Portrait vs Landscape/Square or empty-text full showcase
+    const frameW = !hasTitleText
+      ? width * 0.84
+      : isPortrait
+        ? width * 0.86
+        : aspectRatio === '1:1'
+          ? width * 0.78
+          : width * 0.56;
+    const frameH = !hasTitleText
+      ? height * 0.76
+      : isPortrait
+        ? height * 0.42
+        : aspectRatio === '1:1'
+          ? height * 0.44
+          : height * 0.64;
+    const frameX = !hasTitleText || isPortrait || aspectRatio === '1:1'
       ? (width - frameW) / 2
       : isRtl
         ? width * 0.06
         : width * 0.38;
-    const frameY = isPortrait || aspectRatio === '1:1'
-      ? height * 0.36 + (1 - frameEnter) * 40
-      : (height - frameH) / 2 + (1 - frameEnter) * 32;
+    const frameY = !hasTitleText
+      ? (height - frameH) / 2 + (1 - frameEnter) * 28
+      : isPortrait || aspectRatio === '1:1'
+        ? height * 0.36 + (1 - frameEnter) * 40
+        : (height - frameH) / 2 + (1 - frameEnter) * 32;
 
-    // Text block
-    ctx.save();
-    ctx.globalAlpha = alpha * textEnter;
-    const textX = isPortrait || aspectRatio === '1:1'
-      ? width / 2
-      : isRtl
-        ? width * 0.94
-        : width * 0.06;
-    ctx.textAlign = isPortrait || aspectRatio === '1:1' ? 'center' : isRtl ? 'right' : 'left';
-    ctx.textBaseline = 'middle';
+    // Text block (only rendered if user entered text)
+    if (hasTitleText) {
+      ctx.save();
+      ctx.globalAlpha = alpha * textEnter;
+      const textX = isPortrait || aspectRatio === '1:1'
+        ? width / 2
+        : isRtl
+          ? width * 0.94
+          : width * 0.06;
+      ctx.textAlign = isPortrait || aspectRatio === '1:1' ? 'center' : isRtl ? 'right' : 'left';
+      ctx.textBaseline = 'middle';
 
-    const textMaxW = isPortrait || aspectRatio === '1:1' ? width * 0.84 : width * 0.28;
-    const textBaseY = isPortrait || aspectRatio === '1:1' ? height * 0.17 : height * 0.42;
+      const textMaxW = isPortrait || aspectRatio === '1:1' ? width * 0.84 : width * 0.28;
+      const textBaseY = isPortrait || aspectRatio === '1:1' ? height * 0.17 : height * 0.42;
 
-    if (scene.badgeText) {
-      ctx.font = `600 ${Math.round(baseScale * 0.024)}px ${getFontFamily(language, 'body')}`;
-      ctx.fillStyle = colors.primary;
-      ctx.fillText(scene.badgeText, textX, textBaseY - baseScale * 0.065);
+      if (scene.badgeText) {
+        ctx.font = `600 ${Math.round(baseScale * 0.024)}px ${getFontFamily(language, 'body')}`;
+        ctx.fillStyle = colors.primary;
+        ctx.fillText(scene.badgeText, textX, textBaseY - baseScale * 0.065);
+      }
+
+      const headSize = Math.round(baseScale * (isPortrait ? 0.052 : 0.048));
+      ctx.font = `800 ${headSize}px ${getFontFamily(language, 'display')}`;
+      ctx.fillStyle = colors.text;
+      const headLines = wrapTextLines(ctx, scene.headline, textMaxW, 3);
+      headLines.forEach((line, i) => {
+        ctx.fillText(line, textX, textBaseY + i * headSize * 1.25);
+      });
+
+      const subSize = Math.round(baseScale * (isPortrait ? 0.028 : 0.025));
+      ctx.font = `400 ${subSize}px ${getFontFamily(language, 'body')}`;
+      ctx.fillStyle = hexToRgba(colors.text, 0.76);
+      const subLines = wrapTextLines(ctx, scene.subheadline, textMaxW, 3);
+      subLines.forEach((line, i) => {
+        ctx.fillText(line, textX, textBaseY + headLines.length * headSize * 1.25 + subSize * 0.8 + i * subSize * 1.38);
+      });
+      ctx.restore();
     }
 
-    const headSize = Math.round(baseScale * (isPortrait ? 0.052 : 0.048));
-    ctx.font = `800 ${headSize}px ${getFontFamily(language, 'display')}`;
-    ctx.fillStyle = colors.text;
-    const headLines = wrapTextLines(ctx, scene.headline, textMaxW, 3);
-    headLines.forEach((line, i) => {
-      ctx.fillText(line, textX, textBaseY + i * headSize * 1.25);
-    });
-
-    const subSize = Math.round(baseScale * (isPortrait ? 0.028 : 0.025));
-    ctx.font = `400 ${subSize}px ${getFontFamily(language, 'body')}`;
-    ctx.fillStyle = hexToRgba(colors.text, 0.76);
-    const subLines = wrapTextLines(ctx, scene.subheadline, textMaxW, 3);
-    subLines.forEach((line, i) => {
-      ctx.fillText(line, textX, textBaseY + headLines.length * headSize * 1.25 + subSize * 0.8 + i * subSize * 1.38);
-    });
-    ctx.restore();
-
-    // Browser Mockup Frame
+    // Showcase Card Frame (Clean Photo vs Browser Chrome)
+    const isCleanFrame = scene.frameStyle === 'clean';
     ctx.save();
     ctx.globalAlpha = alpha * frameEnter;
 
@@ -500,41 +729,43 @@ function drawSceneContent(
     ctx.shadowColor = 'rgba(0,0,0,0.45)';
     ctx.shadowBlur = 40;
     ctx.shadowOffsetY = 18;
-    drawRoundedRect(ctx, frameX, frameY, frameW, frameH, 16);
+    drawRoundedRect(ctx, frameX, frameY, frameW, frameH, isCleanFrame ? 20 : 16);
     ctx.fillStyle = colors.surface;
     ctx.fill();
     ctx.shadowColor = 'transparent';
 
     // Border
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = hexToRgba(colors.text, 0.16);
+    ctx.lineWidth = isCleanFrame ? 2 : 1.5;
+    ctx.strokeStyle = isCleanFrame ? hexToRgba(colors.primary, 0.45) : hexToRgba(colors.text, 0.16);
     ctx.stroke();
 
-    // Window Chrome Bar
-    const chromeH = Math.round(frameH * 0.08);
-    drawRoundedRect(ctx, frameX, frameY, frameW, chromeH, 16);
-    ctx.fillStyle = hexToRgba(colors.background, 0.65);
-    ctx.fill();
-
-    // Window Dots
-    const dotY = frameY + chromeH / 2;
-    const dotColors = ['#EF4444', '#F59E0B', '#10B981'];
-    dotColors.forEach((dc, idx) => {
-      ctx.beginPath();
-      ctx.arc(frameX + 20 + idx * 16, dotY, 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = dc;
+    let chromeH = 0;
+    if (!isCleanFrame) {
+      // Window Chrome Bar
+      chromeH = Math.round(frameH * 0.08);
+      drawRoundedRect(ctx, frameX, frameY, frameW, chromeH, 16);
+      ctx.fillStyle = hexToRgba(colors.background, 0.65);
       ctx.fill();
-    });
+
+      // Window Dots
+      const dotY = frameY + chromeH / 2;
+      const dotColors = ['#EF4444', '#F59E0B', '#10B981'];
+      dotColors.forEach((dc, idx) => {
+        ctx.beginPath();
+        ctx.arc(frameX + 20 + idx * 16, dotY, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = dc;
+        ctx.fill();
+      });
+    }
 
     // Clip Viewport Content
     const viewX = frameX + 2;
-    const viewY = frameY + chromeH;
+    const viewY = frameY + (isCleanFrame ? 2 : chromeH);
     const viewW = frameW - 4;
-    const viewH = frameH - chromeH - 2;
+    const viewH = frameH - (isCleanFrame ? 4 : chromeH + 2);
 
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(viewX, viewY, viewW, viewH);
+    drawRoundedRect(ctx, viewX, viewY, viewW, viewH, isCleanFrame ? 18 : 0);
     ctx.clip();
 
     const activeScreenshot =
@@ -637,7 +868,7 @@ function drawSceneContent(
     const headSize = Math.round(baseScale * (isPortrait ? 0.056 : 0.055));
     ctx.font = `800 ${headSize}px ${getFontFamily(language, 'display')}`;
     ctx.fillStyle = colors.text;
-    ctx.fillText(scene.headline, width / 2, height * (isPortrait ? 0.18 : 0.22) + (1 - headEnter) * 20);
+    ctx.fillText(scene.headline, width / 2, height * (isPortrait ? 0.18 : 0.22) + (1 - headEnter) * 20, width * 0.88);
     ctx.restore();
 
     const cols = isPortrait ? 1 : bullets.length;
@@ -746,16 +977,147 @@ function drawSceneContent(
     const headSize = Math.round(baseScale * 0.052);
     ctx.font = `800 ${headSize}px ${getFontFamily(language, 'display')}`;
     ctx.fillStyle = colors.text;
-    ctx.fillText(scene.headline, width / 2, height * 0.7 + (1 - t2) * 20);
+    ctx.fillText(scene.headline, width / 2, height * 0.7 + (1 - t2) * 20, width * 0.86);
 
     const subSize = Math.round(baseScale * 0.03);
     ctx.font = `500 ${subSize}px ${getFontFamily(language, 'body')}`;
     ctx.fillStyle = hexToRgba(colors.text, 0.75);
-    ctx.fillText(scene.statLabel || scene.subheadline, width / 2, height * 0.78 + (1 - t2) * 20);
+    ctx.fillText(scene.statLabel || scene.subheadline, width / 2, height * 0.78 + (1 - t2) * 20, width * 0.84);
     ctx.restore();
   }
 
-  // 6. CTA OUTRO
+  // 6. EXTERNAL VIDEO CLIP (framed in same studio design + editable text/logo overlays)
+  else if (scene.type === 'video_clip') {
+    const frameEnter = easeOutExpo(clamp(localTime / 0.65));
+    const textEnter = easeOutExpo(clamp((localTime - 0.15) / 0.55));
+    const hasTitleText = Boolean((scene.headline || '').trim() || (scene.subheadline || '').trim());
+
+    const frameW = hasTitleText
+      ? isPortrait
+        ? width * 0.88
+        : aspectRatio === '1:1'
+          ? width * 0.82
+          : width * 0.62
+      : width * 0.88;
+    const frameH = hasTitleText
+      ? isPortrait
+        ? height * 0.48
+        : aspectRatio === '1:1'
+          ? height * 0.5
+          : height * 0.68
+      : height * 0.78;
+
+    const frameX = !hasTitleText || isPortrait || aspectRatio === '1:1'
+      ? (width - frameW) / 2
+      : isRtl
+        ? width * 0.055
+        : width * 0.325;
+    const frameY = !hasTitleText
+      ? (height - frameH) / 2 + (1 - frameEnter) * 24
+      : isPortrait || aspectRatio === '1:1'
+        ? height * 0.33 + (1 - frameEnter) * 32
+        : (height - frameH) / 2 + (1 - frameEnter) * 24;
+
+    if (hasTitleText) {
+      ctx.save();
+      ctx.globalAlpha = alpha * textEnter;
+      const textX = isPortrait || aspectRatio === '1:1'
+        ? width / 2
+        : isRtl
+          ? width * 0.945
+          : width * 0.055;
+      ctx.textAlign = isPortrait || aspectRatio === '1:1' ? 'center' : isRtl ? 'right' : 'left';
+      ctx.textBaseline = 'middle';
+      const textMaxW = isPortrait || aspectRatio === '1:1' ? width * 0.84 : width * 0.24;
+      const textBaseY = isPortrait || aspectRatio === '1:1' ? height * 0.15 : height * 0.42;
+
+      if (scene.badgeText) {
+        ctx.font = `600 ${Math.round(baseScale * 0.024)}px ${getFontFamily(language, 'body')}`;
+        ctx.fillStyle = colors.primary;
+        ctx.fillText(scene.badgeText, textX, textBaseY - baseScale * 0.06, textMaxW);
+      }
+
+      const headSize = Math.round(baseScale * (isPortrait ? 0.05 : 0.045));
+      ctx.font = `800 ${headSize}px ${getFontFamily(language, 'display')}`;
+      ctx.fillStyle = colors.text;
+      const headLines = wrapTextLines(ctx, scene.headline, textMaxW, 3);
+      headLines.forEach((line, i) => {
+        ctx.fillText(line, textX, textBaseY + i * headSize * 1.25);
+      });
+
+      const subSize = Math.round(baseScale * (isPortrait ? 0.027 : 0.024));
+      ctx.font = `400 ${subSize}px ${getFontFamily(language, 'body')}`;
+      ctx.fillStyle = hexToRgba(colors.text, 0.78);
+      const subLines = wrapTextLines(ctx, scene.subheadline, textMaxW, 3);
+      subLines.forEach((line, i) => {
+        ctx.fillText(line, textX, textBaseY + headLines.length * headSize * 1.25 + subSize * 0.8 + i * subSize * 1.35);
+      });
+      ctx.restore();
+    }
+
+    // Video Frame Card
+    ctx.save();
+    ctx.globalAlpha = alpha * frameEnter;
+    ctx.shadowColor = 'rgba(0,0,0,0.48)';
+    ctx.shadowBlur = 36;
+    ctx.shadowOffsetY = 16;
+    drawRoundedRect(ctx, frameX, frameY, frameW, frameH, 18);
+    ctx.fillStyle = colors.surface;
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = hexToRgba(colors.primary, 0.45);
+    ctx.stroke();
+
+    ctx.save();
+    drawRoundedRect(ctx, frameX + 2, frameY + 2, frameW - 4, frameH - 4, 16);
+    ctx.clip();
+
+    const activeVideo =
+      videoElements.length > 0
+        ? videoElements[Math.max(0, scene.videoIndex ?? 0) % videoElements.length]
+        : null;
+
+    if (activeVideo && activeVideo.readyState >= 2 && activeVideo.videoWidth > 0) {
+      const vidAspect = activeVideo.videoWidth / Math.max(1, activeVideo.videoHeight);
+      const zoom = 1 + 0.03 * (1 - frameEnter);
+      let drawW = frameW * zoom;
+      let drawH = drawW / vidAspect;
+      if (drawH < frameH * zoom) {
+        drawH = frameH * zoom;
+        drawW = drawH * vidAspect;
+      }
+      const dx = frameX + (frameW - drawW) / 2;
+      const dy = frameY + (frameH - drawH) / 2;
+      ctx.drawImage(activeVideo, dx, dy, drawW, drawH);
+
+      // Subtle inner vignette polish
+      const vig = ctx.createLinearGradient(frameX, frameY + frameH * 0.7, frameX, frameY + frameH);
+      vig.addColorStop(0, 'rgba(0,0,0,0)');
+      vig.addColorStop(1, 'rgba(9,10,15,0.28)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(frameX, frameY, frameW, frameH);
+    } else {
+      ctx.fillStyle = hexToRgba(colors.background, 0.9);
+      ctx.fillRect(frameX, frameY, frameW, frameH);
+      ctx.fillStyle = hexToRgba(colors.text, 0.65);
+      ctx.font = `600 ${Math.round(baseScale * 0.03)}px ${getFontFamily(language, 'body')}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        language === 'ar' ? 'ارفع فيديو خارجي لعرضه هنا' : 'Upload an external video to display here',
+        frameX + frameW / 2,
+        frameY + frameH / 2,
+        frameW * 0.8
+      );
+    }
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  // 7. CTA OUTRO
   else {
     const logoSize = Math.round(baseScale * 0.16);
     drawLogoMark(ctx, logoImage, plan.brandName, width / 2, height * 0.29, logoSize, colors, language, clamp(localTime / 0.6));
@@ -779,7 +1141,7 @@ function drawSceneContent(
     const subSize = Math.round(baseScale * 0.03);
     ctx.font = `500 ${subSize}px ${getFontFamily(language, 'body')}`;
     ctx.fillStyle = hexToRgba(colors.text, 0.76);
-    ctx.fillText(scene.subheadline || plan.tagline, width / 2, height * 0.62 + (1 - t2) * 20);
+    ctx.fillText(scene.subheadline || plan.tagline, width / 2, height * 0.62 + (1 - t2) * 20, width * 0.84);
 
     // Animated CTA Button
     const ctaText = scene.badgeText || (language === 'ar' ? 'ابدأ الآن' : 'Get Started');
@@ -804,6 +1166,62 @@ function drawSceneContent(
     ctx.restore();
   }
 
+  // Optional floating photo inset inside non-showcase scenes (e.g. text/video/intro/outro)
+  if (
+    scene.type !== 'website_showcase' &&
+    typeof scene.overlayImageIndex === 'number' &&
+    screenshotImages.length > 0
+  ) {
+    const insetImg =
+      screenshotImages[Math.max(0, scene.overlayImageIndex) % screenshotImages.length];
+    if (insetImg && insetImg.complete && insetImg.naturalWidth > 0) {
+      const insetEnter = easeOutBack(clamp((localTime - 0.12) / 0.55));
+      if (insetEnter > 0.02) {
+        const insetW = Math.round(width * (isPortrait ? 0.34 : 0.22));
+        const insetH = Math.round(insetW * 0.66);
+        const padX = Math.round(width * 0.045);
+        const padY = Math.round(height * 0.12);
+        const insetX = isRtl ? padX : width - padX - insetW;
+        const insetY = height - padY - insetH + (1 - insetEnter) * 24;
+
+        ctx.save();
+        ctx.globalAlpha = alpha * insetEnter;
+        ctx.shadowColor = 'rgba(0,0,0,0.45)';
+        ctx.shadowBlur = 24;
+        ctx.shadowOffsetY = 10;
+        drawRoundedRect(ctx, insetX, insetY, insetW, insetH, 14);
+        ctx.fillStyle = colors.surface;
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = hexToRgba(colors.primary, 0.7);
+        ctx.stroke();
+
+        ctx.save();
+        drawRoundedRect(ctx, insetX + 2, insetY + 2, insetW - 4, insetH - 4, 12);
+        ctx.clip();
+
+        const imgAspect = insetImg.naturalWidth / Math.max(1, insetImg.naturalHeight);
+        let drawW = insetW;
+        let drawH = drawW / imgAspect;
+        if (drawH < insetH) {
+          drawH = insetH;
+          drawW = drawH * imgAspect;
+        }
+        ctx.drawImage(
+          insetImg,
+          insetX + (insetW - drawW) / 2,
+          insetY + (insetH - drawH) / 2,
+          drawW,
+          drawH
+        );
+        ctx.restore();
+        ctx.restore();
+      }
+    }
+  }
+
   ctx.restore();
 }
 
@@ -821,13 +1239,16 @@ function drawSceneWithTransition(
   ctx: CanvasRenderingContext2D,
   scene: MotionScene,
   localTime: number,
+  globalTime: number,
   opts: RenderOptions,
   resolvedLang: ResolvedLanguage,
   kind: Exclude<TransitionType, 'mixed'>,
   role: 'in' | 'out',
-  p: number
+  p: number,
+  includeSceneBg: boolean
 ) {
-  const { width, height, colors } = opts;
+  const { width, height } = opts;
+  const activeColors = scene.sceneColors || opts.colors;
   const isRtl = resolvedLang === 'ar';
   const dir = isRtl ? -1 : 1;
 
@@ -869,6 +1290,13 @@ function drawSceneWithTransition(
     }
   }
 
+  if (includeSceneBg) {
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    drawAnimatedBackground(ctx, width, height, globalTime, activeColors, scene.designVariant ?? 0);
+    ctx.restore();
+  }
+
   drawSceneContent(ctx, scene, localTime, scene.duration, opts, resolvedLang, opacity);
   ctx.restore();
 
@@ -876,7 +1304,7 @@ function drawSceneWithTransition(
   if (kind === 'wipe' && role === 'in' && p > 0.02 && p < 0.98) {
     const edgeX = isRtl ? width * (1 - p) : width * p;
     ctx.save();
-    ctx.fillStyle = hexToRgba(colors.primary, 0.75 * (1 - Math.abs(p - 0.5) * 1.4));
+    ctx.fillStyle = hexToRgba(activeColors.primary, 0.75 * (1 - Math.abs(p - 0.5) * 1.4));
     ctx.fillRect(edgeX - 3, 0, 6, height);
     ctx.restore();
   }
@@ -888,12 +1316,12 @@ export function renderMotionFrame(opts: RenderOptions): MotionScene | null {
     language === 'auto' ? plan.detectedLanguage || 'ar' : language;
   const transition: TransitionType = opts.transition || 'mixed';
 
-  // 1. Background
-  drawAnimatedBackground(ctx, width, height, currentTime, colors);
-
-  // 2. Find active scene & index
+  // 1. Find active scene & index
   const scenes = plan.scenes || [];
-  if (scenes.length === 0) return null;
+  if (scenes.length === 0) {
+    drawAnimatedBackground(ctx, width, height, currentTime, colors, 0);
+    return null;
+  }
 
   let elapsed = 0;
   let activeIdx = 0;
@@ -910,26 +1338,69 @@ export function renderMotionFrame(opts: RenderOptions): MotionScene | null {
   }
 
   const activeScene = scenes[activeIdx];
+  const activeColors = activeScene.sceneColors || colors;
+  const activeVariant = activeScene.designVariant ?? 0;
   const transDur = Math.min(TRANSITION_SEC, activeScene.duration * 0.35);
+  const inTransition = activeIdx > 0 && localTime < transDur;
 
-  // 3. Draw outgoing + incoming transition OR active scene cleanly
-  if (activeIdx > 0 && localTime < transDur) {
+  if (inTransition) {
     const prevScene = scenes[activeIdx - 1];
+    const prevColors = prevScene.sceneColors || colors;
+    const prevVariant = prevScene.designVariant ?? 0;
+    const bgDiffers =
+      prevColors.background !== activeColors.background ||
+      prevColors.primary !== activeColors.primary ||
+      prevVariant !== activeVariant;
+
+    if (!bgDiffers) {
+      drawAnimatedBackground(ctx, width, height, currentTime, activeColors, activeVariant);
+    } else {
+      ctx.fillStyle = prevColors.background;
+      ctx.fillRect(0, 0, width, height);
+    }
+
     const p = easeInOutCubic(localTime / transDur);
     const kind = resolveTransitionKind(transition, activeIdx);
-    drawSceneWithTransition(ctx, prevScene, prevScene.duration - 0.02, opts, resolvedLang, kind, 'out', p);
-    drawSceneWithTransition(ctx, activeScene, localTime, opts, resolvedLang, kind, 'in', p);
+    drawSceneWithTransition(
+      ctx,
+      prevScene,
+      prevScene.duration - 0.02,
+      currentTime,
+      opts,
+      resolvedLang,
+      kind,
+      'out',
+      p,
+      bgDiffers
+    );
+    drawSceneWithTransition(
+      ctx,
+      activeScene,
+      localTime,
+      currentTime,
+      opts,
+      resolvedLang,
+      kind,
+      'in',
+      p,
+      bgDiffers
+    );
   } else {
+    drawAnimatedBackground(ctx, width, height, currentTime, activeColors, activeVariant);
     drawSceneContent(ctx, activeScene, localTime, activeScene.duration, opts, resolvedLang, 1);
   }
 
-  // 4. Persistent subtle corner bug on non-intro/outro scenes
-  if (activeScene.type !== 'logo_intro' && activeScene.type !== 'cta_outro') {
-    drawLogoCornerBug(ctx, opts.logoImage, plan.brandName, width, height, colors, resolvedLang);
+  // 4. Persistent subtle corner bug on non-intro/outro scenes (if enabled)
+  if (
+    activeScene.showLogo !== false &&
+    activeScene.type !== 'logo_intro' &&
+    activeScene.type !== 'cta_outro'
+  ) {
+    drawLogoCornerBug(ctx, opts.logoImage, plan.brandName, width, height, activeColors, resolvedLang);
   }
 
   // 5. Kinetic Subtitle Bar
-  if (showSubtitles && activeScene.caption) {
+  if (showSubtitles && activeScene.caption && activeScene.caption.trim()) {
     const baseScale = Math.min(width, height);
     const capSize = Math.round(baseScale * 0.026);
     ctx.save();
@@ -962,9 +1433,9 @@ export function renderMotionFrame(opts: RenderOptions): MotionScene | null {
 
   // 6. Subtle bottom timeline progress line
   const globalProg = clamp(currentTime / Math.max(0.1, totalDuration));
-  ctx.fillStyle = hexToRgba(colors.text, 0.12);
+  ctx.fillStyle = hexToRgba(activeColors.text, 0.12);
   ctx.fillRect(0, height - 4, width, 4);
-  ctx.fillStyle = colors.primary;
+  ctx.fillStyle = activeColors.primary;
   ctx.fillRect(resolvedLang === 'ar' ? width * (1 - globalProg) : 0, height - 4, width * globalProg, 4);
 
   return activeScene;

@@ -8,12 +8,15 @@ export type TransitionType = 'mixed' | 'fade' | 'slide' | 'zoom' | 'wipe' | 'fli
 
 export type ExportQuality = '720p' | '1080p';
 
+export type VideoRole = 'main' | 'embedded';
+
 export type SceneType =
   | 'logo_intro'
   | 'kinetic_typography'
   | 'website_showcase'
   | 'feature_cards'
   | 'metric_impact'
+  | 'video_clip'
   | 'cta_outro';
 
 export interface VideoColors {
@@ -24,6 +27,15 @@ export interface VideoColors {
   primary: string;
   accent: string;
   text: string;
+}
+
+export interface UploadedVideoAsset {
+  id: string;
+  name: string;
+  objectUrl: string;
+  duration: number;
+  thumbnailDataUrl: string;
+  role: VideoRole;
 }
 
 export interface MotionScene {
@@ -38,6 +50,13 @@ export interface MotionScene {
   statValue?: string;
   statLabel?: string;
   imageIndex?: number;
+  overlayImageIndex?: number;
+  frameStyle?: 'clean' | 'browser';
+  videoIndex?: number;
+  clipStart?: number;
+  sceneColors?: VideoColors;
+  designVariant?: number;
+  showLogo?: boolean;
   focusPoint?: {
     x: number;
     y: number;
@@ -60,6 +79,12 @@ export interface GenerateStoryboardRequest {
   colors: VideoColors;
   logoDataUrl?: string | null;
   screenshotDataUrls?: string[];
+  externalVideos?: Array<{
+    name: string;
+    duration: number;
+    role: VideoRole;
+    thumbnailDataUrl?: string;
+  }>;
 }
 
 export interface ProjectTemplate {

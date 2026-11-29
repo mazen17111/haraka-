@@ -21,7 +21,10 @@ export const AssetUploader: React.FC<AssetUploaderProps> = ({
   const [isDragging, setIsDragging] = useState(false);
 
   const handleFile = async (file: File | undefined) => {
-    if (!file || !file.type.startsWith('image/')) return;
+    if (!file) return;
+    const isImage =
+      file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(file.name);
+    if (!isImage) return;
     try {
       const compressed = await compressImageFile(file, 768, 0.9);
       onChange(compressed);

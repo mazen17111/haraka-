@@ -78,25 +78,73 @@ function isTransientError(err: unknown): boolean {
   );
 }
 
+function extractJsonPayload(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced && fenced[1]) {
+    return fenced[1].trim();
+  }
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1);
+  }
+  return trimmed;
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`DEADLINE_EXCEEDED: ${label} timed out after ${ms}ms`));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function callTextModelWithRetry(
   ai: GoogleGenAI,
-  buildParams: (model: string, useThinking: boolean) => Parameters<GoogleGenAI['models']['generateContent']>[0]
+  buildParams: (
+    model: string,
+    useThinking: boolean,
+    abortSignal: AbortSignal
+  ) => Parameters<GoogleGenAI['models']['generateContent']>[0]
 ) {
-  const attempts: Array<{ model: string; useThinking: boolean; delayMs: number }> = [
-    { model: 'gemini-4-hydrogen', useThinking: true, delayMs: 0 },
-    { model: 'gemini-3.1-flash-lite', useThinking: false, delayMs: 400 },
-    { model: 'gemini-4-hydrogen', useThinking: true, delayMs: 1000 },
+  const attempts: Array<{ model: string; useThinking: boolean; timeoutMs: number; delayMs: number }> = [
+    { model: 'gemini-4-hydrogen', useThinking: true, timeoutMs: 14000, delayMs: 0 },
+    { model: 'gemini-3.1-flash-lite', useThinking: false, timeoutMs: 14000, delayMs: 250 },
+    { model: 'gemini-4-hydrogen', useThinking: true, timeoutMs: 16000, delayMs: 500 },
   ];
 
   let lastErr: unknown;
-  for (const attempt of attempts) {
+  for (let i = 0; i < attempts.length; i++) {
+    const attempt = attempts[i];
     if (attempt.delayMs > 0) {
       await new Promise((r) => setTimeout(r, attempt.delayMs));
     }
+    const controller = new AbortController();
+    const t0 = Date.now();
     try {
-      return await ai.models.generateContent(buildParams(attempt.model, attempt.useThinking));
+      const res = await withTimeout(
+        ai.models.generateContent(buildParams(attempt.model, attempt.useThinking, controller.signal)),
+        attempt.timeoutMs,
+        attempt.model
+      );
+      console.log(`[storyboard] ${attempt.model} succeeded in ${Date.now() - t0}ms`);
+      return res;
     } catch (err) {
+      controller.abort();
       lastErr = err;
+      console.warn(
+        `[storyboard] attempt ${i + 1} (${attempt.model}) failed in ${Date.now() - t0}ms:`,
+        err instanceof Error ? err.message : String(err)
+      );
       if (!isTransientError(err)) {
         throw err;
       }
@@ -143,6 +191,7 @@ async function startServer() {
         aspectRatio = '16:9',
         logoDataUrl,
         screenshotDataUrls = [],
+        externalVideos = [],
       } = body;
 
       if (!prompt || !prompt.trim()) {
@@ -154,11 +203,23 @@ async function startServer() {
         language === 'auto' ? detectPromptLanguage(prompt) : language;
       const clampedDuration = Math.max(8, Math.min(120, Math.round(durationSeconds)));
       const validScreenshots = Array.isArray(screenshotDataUrls)
-        ? screenshotDataUrls.filter((s) => typeof s === 'string' && s.startsWith('data:image/')).slice(0, 6)
+        ? screenshotDataUrls.filter((s) => typeof s === 'string' && s.startsWith('data:image/')).slice(0, 12)
+        : [];
+      const validVideos = Array.isArray(externalVideos)
+        ? externalVideos
+            .filter((v) => v && typeof v.duration === 'number')
+            .slice(0, 4)
+            .map((v) => ({
+              ...v,
+              role: v.role === 'main' ? ('main' as const) : ('embedded' as const),
+            }))
         : [];
       const hasLogo = Boolean(logoDataUrl);
       const screenshotCount = validScreenshots.length;
-      const sceneCount = computeSceneCount(clampedDuration, screenshotCount);
+      const videoCount = validVideos.length;
+      const mainVideoIndex = validVideos.findIndex((v) => v.role === 'main');
+      const hasMainVideo = mainVideoIndex !== -1;
+      const sceneCount = computeSceneCount(clampedDuration, screenshotCount + videoCount);
 
       const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
 
@@ -175,7 +236,7 @@ async function startServer() {
         }
       }
 
-      validScreenshots.forEach((dataUrl, index) => {
+      validScreenshots.slice(0, 8).forEach((dataUrl, index) => {
         const parsedScreen = parseDataUrl(dataUrl);
         if (parsedScreen) {
           parts.push({
@@ -185,10 +246,42 @@ async function startServer() {
             },
           });
           parts.push({
-            text: `Attached Website Screenshot #${index} (use imageIndex: ${index} in website_showcase scenes to display this specific screen).`,
+            text: `Attached Image #${index} (use imageIndex: ${index} in website_showcase scenes to display this specific photo/screen).`,
           });
         }
       });
+      if (validScreenshots.length > 8) {
+        parts.push({
+          text: `Additional uploaded images #8 to #${validScreenshots.length - 1} are also available. Include website_showcase scenes for imageIndex 0..${validScreenshots.length - 1}.`,
+        });
+      }
+
+      validVideos.forEach((vid, index) => {
+        if (vid.thumbnailDataUrl) {
+          const parsedThumb = parseDataUrl(vid.thumbnailDataUrl);
+          if (parsedThumb) {
+            parts.push({
+              inlineData: {
+                mimeType: parsedThumb.mimeType,
+                data: parsedThumb.data,
+              },
+            });
+          }
+        }
+        const roleLabel =
+          vid.role === 'main'
+            ? 'MAIN BASE VIDEO (the user wants this video to be the primary/main video being edited)'
+            : 'EMBEDDED CLIP (the user wants this clip inserted inside the generated motion video)';
+        parts.push({
+          text: `Attached External Video #${index} ("${vid.name}", duration: ${vid.duration}s, role: ${roleLabel}). Use "video_clip" scenes with videoIndex: ${index} and clipStart (0 to ${Math.max(0, vid.duration - 2).toFixed(1)}).`,
+        });
+      });
+
+      const videoRuleText = hasMainVideo
+        ? `MANDATORY MAIN VIDEO MODE: Video #${mainVideoIndex} has role "main" (duration ${validVideos[mainVideoIndex].duration}s). Build the MAJORITY of scenes (at least 60% of scenes) as sequential "video_clip" segments using videoIndex: ${mainVideoIndex} with progressively advancing clipStart values across its duration, overlaid with crisp titles/captions matching the user prompt!${videoCount > 1 ? ' Also embed any other uploaded embedded video indices.' : ''}`
+        : videoCount > 0
+          ? `MANDATORY EMBEDDED CLIPS: The user uploaded ${videoCount} embedded external video(s) (indices 0 to ${videoCount - 1}). Include at least ${videoCount} "video_clip" scenes woven inside the motion video using videoIndex 0..${videoCount - 1} and clipStart within each video's duration.`
+          : 'Only use when externalVideosCount > 0.';
 
       const systemPrompt = `You are a fast, precise Motion Graphics Art Director.
 Create a complete, purely visual motion graphics storyboard strictly following the user's prompt.
@@ -198,29 +291,31 @@ CRITICAL RULES:
 2. Language of ALL visible text MUST be ${resolvedLang === 'ar' ? 'Arabic (العربية)' : 'English'}. Set "detectedLanguage" to "${resolvedLang}".
 3. Total video duration MUST equal ${clampedDuration} seconds across EXACTLY ${sceneCount} scenes (each scene roughly 4-10 seconds). Aspect ratio: ${aspectRatio}.
 4. Scene types:
-   - "logo_intro": Opening brand & logo reveal (always Scene 1).
+   - "logo_intro": Opening brand & logo reveal (always Scene 1 unless main video starts immediately).
    - "kinetic_typography": Bold typographic hook or story step.
    - "website_showcase": Showcases one of the uploaded website screenshots (${
      screenshotCount > 0
        ? `MANDATORY: The user uploaded ${screenshotCount} website screenshots (indices 0 to ${screenshotCount - 1}). Include ${screenshotCount} "website_showcase" scenes so EVERY uploaded screenshot (imageIndex 0..${screenshotCount - 1}) is highlighted with an accurate headline & subheadline describing what is shown in that screenshot!`
        : 'Include if the prompt describes a website, app, or digital product.'
    }).
+   - "video_clip": Showcases an uploaded external video clip with matching kinetic titles (${videoRuleText}).
    - "feature_cards": 2 to 3 concise benefit cards ("bullets" array of 3 short strings).
    - "metric_impact": Bold numeric stat/offer ("statValue" and "statLabel").
    - "cta_outro": Strong closing call-to-action with brand lockup (always final scene).
 5. "focusPoint": normalized x and y strictly between 0.0 and 1.0 (e.g. 0.5, 0.45). NEVER return values > 1.
 6. Keep "headline" crisp (2-6 words), "subheadline" concise (4-10 words), and "caption" a short visual takeaway.
-7. Uploaded assets: hasLogo=${hasLogo}, websiteScreenshotsCount=${screenshotCount}.`;
+7. Uploaded assets: hasLogo=${hasLogo}, websiteScreenshotsCount=${screenshotCount}, externalVideosCount=${videoCount}.`;
 
       parts.push({
         text: `USER PROMPT:\n${prompt.trim()}`,
       });
 
       const ai = getAiClient();
-      const response = await callTextModelWithRetry(ai, (model, useThinking) => ({
+      const response = await callTextModelWithRetry(ai, (model, useThinking, abortSignal) => ({
         model,
         contents: { parts },
         config: {
+          abortSignal,
           systemInstruction: systemPrompt,
           ...(useThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
           responseMimeType: 'application/json',
@@ -244,6 +339,7 @@ CRITICAL RULES:
                         'website_showcase',
                         'feature_cards',
                         'metric_impact',
+                        'video_clip',
                         'cta_outro',
                       ],
                     },
@@ -259,6 +355,8 @@ CRITICAL RULES:
                     statValue: { type: Type.STRING },
                     statLabel: { type: Type.STRING },
                     imageIndex: { type: Type.INTEGER },
+                    videoIndex: { type: Type.INTEGER },
+                    clipStart: { type: Type.NUMBER },
                     focusPoint: {
                       type: Type.OBJECT,
                       properties: {
@@ -276,55 +374,95 @@ CRITICAL RULES:
         },
       }));
 
-      const rawJson = (response.text ?? '').trim();
+      const rawJson = extractJsonPayload(response.text ?? '');
       if (!rawJson) {
         res.status(502).json({ error: 'لم يتمكن النموذج من إنشاء مشاهد الفيديو. حاول مرة أخرى.' });
         return;
       }
 
       const plan = JSON.parse(rawJson) as StoryboardPlan;
+      plan.brandName = typeof plan.brandName === 'string' && plan.brandName.trim() ? plan.brandName.trim() : 'حَرَكة';
+      plan.tagline = typeof plan.tagline === 'string' ? plan.tagline.trim() : '';
       plan.detectedLanguage =
         plan.detectedLanguage === 'en' || plan.detectedLanguage === 'ar' ? plan.detectedLanguage : resolvedLang;
 
-      if (Array.isArray(plan.scenes) && plan.scenes.length > 0) {
-        let showcaseAutoIdx = 0;
-        const total = plan.scenes.reduce((acc, s) => acc + Math.max(1, Number(s.duration) || 3), 0);
-        let running = 0;
+      const allowedTypes = new Set([
+        'logo_intro',
+        'kinetic_typography',
+        'website_showcase',
+        'feature_cards',
+        'metric_impact',
+        'video_clip',
+        'cta_outro',
+      ]);
 
-        plan.scenes = plan.scenes.map((scene, idx) => {
-          const normalizedFocus = scene.focusPoint
-            ? {
-                x: normalizeFocusCoord(scene.focusPoint.x, 0.5),
-                y: normalizeFocusCoord(scene.focusPoint.y, 0.45),
-              }
-            : { x: 0.5, y: 0.45 };
-
-          let imgIdx = scene.imageIndex;
-          if (scene.type === 'website_showcase' && screenshotCount > 0) {
-            if (typeof imgIdx !== 'number' || !Number.isFinite(imgIdx) || imgIdx < 0 || imgIdx >= screenshotCount) {
-              imgIdx = showcaseAutoIdx % screenshotCount;
-            }
-            showcaseAutoIdx++;
-          }
-
-          let duration: number;
-          if (idx === plan.scenes.length - 1) {
-            duration = Math.max(2, Number((clampedDuration - running).toFixed(2)));
-          } else {
-            const rawWeight = Math.max(1, Number(scene.duration) || 3);
-            duration = Math.max(2, Number(((rawWeight / total) * clampedDuration).toFixed(2)));
-            running += duration;
-          }
-
-          return {
-            ...scene,
-            id: scene.id || `scene-${idx + 1}`,
-            duration,
-            imageIndex: imgIdx,
-            focusPoint: normalizedFocus,
-          };
-        });
+      if (!Array.isArray(plan.scenes) || plan.scenes.length === 0) {
+        res.status(502).json({ error: 'لم يتم إنشاء مشاهد صالحة. يرجى تعديل البرومت والمحاولة مرة أخرى.' });
+        return;
       }
+
+      let showcaseAutoIdx = 0;
+      let videoAutoIdx = 0;
+      const total = plan.scenes.reduce((acc, s) => acc + Math.max(1, Number(s.duration) || 3), 0);
+      let running = 0;
+
+      plan.scenes = plan.scenes.map((scene, idx) => {
+        let safeType = allowedTypes.has(scene.type) ? scene.type : 'kinetic_typography';
+        if (safeType === 'video_clip' && videoCount === 0) {
+          safeType = screenshotCount > 0 ? 'website_showcase' : 'kinetic_typography';
+        }
+        const normalizedFocus = scene.focusPoint
+          ? {
+              x: normalizeFocusCoord(scene.focusPoint.x, 0.5),
+              y: normalizeFocusCoord(scene.focusPoint.y, 0.45),
+            }
+          : { x: 0.5, y: 0.45 };
+
+        let imgIdx = scene.imageIndex;
+        if (safeType === 'website_showcase' && screenshotCount > 0) {
+          if (typeof imgIdx !== 'number' || !Number.isFinite(imgIdx) || imgIdx < 0 || imgIdx >= screenshotCount) {
+            imgIdx = showcaseAutoIdx % screenshotCount;
+          }
+          showcaseAutoIdx++;
+        }
+
+        let vidIdx = scene.videoIndex;
+        let clipStart = scene.clipStart;
+        if (safeType === 'video_clip' && videoCount > 0) {
+          if (typeof vidIdx !== 'number' || !Number.isFinite(vidIdx) || vidIdx < 0 || vidIdx >= videoCount) {
+            vidIdx = videoAutoIdx % videoCount;
+          }
+          const maxStart = Math.max(0, (validVideos[vidIdx]?.duration ?? 10) - 2);
+          clipStart = typeof clipStart === 'number' && Number.isFinite(clipStart)
+            ? Math.max(0, Math.min(maxStart, clipStart))
+            : 0;
+          videoAutoIdx++;
+        }
+
+        let duration: number;
+        if (idx === plan.scenes.length - 1) {
+          duration = Math.max(2, Number((clampedDuration - running).toFixed(2)));
+        } else {
+          const rawWeight = Math.max(1, Number(scene.duration) || 3);
+          duration = Math.max(2, Number(((rawWeight / total) * clampedDuration).toFixed(2)));
+          running += duration;
+        }
+
+        return {
+          ...scene,
+          id: scene.id || `scene-${idx + 1}`,
+          type: safeType,
+          duration,
+          headline: typeof scene.headline === 'string' ? scene.headline : plan.brandName,
+          subheadline: typeof scene.subheadline === 'string' ? scene.subheadline : plan.tagline,
+          caption: typeof scene.caption === 'string' ? scene.caption : '',
+          bullets: Array.isArray(scene.bullets) ? scene.bullets.filter((b) => typeof b === 'string').slice(0, 3) : undefined,
+          imageIndex: imgIdx,
+          videoIndex: vidIdx,
+          clipStart,
+          focusPoint: normalizedFocus,
+        };
+      });
 
       res.json(plan);
     } catch (err) {
